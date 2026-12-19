@@ -209,6 +209,17 @@ function buildRail(order: ToolId[]): string {
       </div>
       <span class="rail-count">${items.length}</span>
     </div>
+    <div class="rail-filter">
+      <input
+        class="rail-filter-input"
+        id="railFilter"
+        type="search"
+        placeholder="Filter tools"
+        aria-label="Filter tools in the loadout"
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </div>
     <div class="rail-list" id="railList">${parts.join('')}
     </div>
     <div class="rail-foot"><i data-lucide="grip-vertical"></i><span>Drag tools to rearrange</span></div>`;

@@ -92,6 +92,8 @@ import { TAU, clamp, rand, closestOnSegment, rayBody } from './geometry';
 const STEP = 1000 / 60;
 const FEET_OFFSET = 114;
 const MAX_ZOOM = 2.4;
+/** How far outside a body the Grab tool still picks it up, in world units. */
+const GRAB_TOLERANCE = 34;
 /** Simulation speed while slow motion is on. */
 const SLOWMO_SCALE = 0.35;
 
@@ -591,6 +593,13 @@ export class Game {
   private running = false;
   // Auto graphics and the FPS meter.
   private autoStep = 0;
+  /** 0..1 load signal from recent frame times. Spawn counts and catch-up use it. */
+  private framePressure = 0;
+  /** Recent frame times in ms, for the percentile check in Auto graphics. */
+  private frameRing: number[] = [];
+  private frameRingAt = 0;
+  /** Narrow screens start zoomed in once; a later zoom or Fit view overrides it. */
+  private framedOnce = false;
   private autoBad = 0;
   private autoGood = 0;
   private qualityWarmup = 1.5;
@@ -1813,7 +1822,12 @@ export class Game {
   /** Particle count multiplier for dust, sparks, wood and blood. */
   private fxScale(): number {
     const q = this.effectiveQuality();
-    return q === 'low' ? 0.45 : q === 'medium' ? 0.75 : 1;
+    const base = q === 'low' ? 0.45 : q === 'medium' ? 0.75 : 1;
+    // A burst can stall a frame even on High. While the load signal is up, new
+    // effects are thinned out and recover as frames settle. A manual quality
+    // pick is left alone, so only Auto trims this way.
+    if (this.settings.quality !== 'auto') return base;
+    return base * (1 - 0.45 * this.framePressure);
   }
 
   /** Applies the graphics setting: render resolution, backdrop, particles, shadows, physics steps. */
@@ -1860,6 +1874,13 @@ export class Game {
     this.baseScale = Math.min(aw / WORLD_W, ah / WORLD_H);
     this.originX = this.leftSafe + aw / 2;
     this.originY = this.topSafe + ah / 2;
+    // A wide chamber on a tall narrow screen scales down to a strip. Start
+    // closer in once, so the first view is playfield instead of bars. Fit view
+    // and any zoom the player picks take over from there.
+    if (!this.framedOnce && mobile && this.cam.zoom === 1) {
+      this.framedOnce = true;
+      this.cam.zoom = Math.min(2, MAX_ZOOM);
+    }
     this.clampCamera();
     this.sceneDirty = true;
     this.pausedDirty = true;
@@ -3548,13 +3569,17 @@ export class Game {
         this.hitstop = Math.max(0, this.hitstop - dtSec);
       } else {
         this.accumulator += dtMs * (this.slowmo ? SLOWMO_SCALE : 1);
+        // Never chase more than a couple of steps while frames are already
+        // late: a long frame that then runs four physics ticks only extends
+        // the stall it was reacting to.
+        const maxSteps = this.framePressure > 0.5 ? 2 : 4;
         let steps = 0;
-        while (this.accumulator >= STEP && steps < 4) {
+        while (this.accumulator >= STEP && steps < maxSteps) {
           this.tick(STEP / 1000);
           this.accumulator -= STEP;
           steps++;
         }
-        if (steps === 4) this.accumulator = 0;
+        if (steps === maxSteps) this.accumulator = 0;
       }
       this.trackFrame(rawDt);
       this.emitCareerIfDue(now);
@@ -3582,6 +3607,15 @@ export class Game {
     if (this.settings.quality === 'auto' && this.qualityWarmup > 0) {
       this.qualityWarmup = Math.max(0, this.qualityWarmup - rawDt / 1000);
     }
+    // Pressure reacts within a few frames, so an effect burst is damped while
+    // it happens instead of after a 1.5 s average finally notices it.
+    const load = Math.max(0, Math.min(1, (rawDt - 18) / 22));
+    this.framePressure = Math.max(0, Math.min(1, this.framePressure + (load - this.framePressure) * 0.18));
+    if (this.frameRing.length < 90) this.frameRing.push(rawDt);
+    else {
+      this.frameRing[this.frameRingAt % 90] = rawDt;
+      this.frameRingAt++;
+    }
     this.fpsWindowTime += rawDt;
     this.fpsWindowFrames++;
     if (this.fpsWindowTime < 500) return;
@@ -3589,12 +3623,24 @@ export class Game {
     this.fpsWindowTime = 0;
     this.fpsWindowFrames = 0;
     this.callbacks.onFps?.(Math.round(1000 / avg));
-    if (this.settings.quality === 'auto' && this.qualityWarmup <= 0) this.autoTune(avg);
+    if (this.settings.quality === 'auto' && this.qualityWarmup <= 0) this.autoTune(avg, this.frameP90());
   }
 
-  /** Auto graphics: step down after a short slow spell, recover only after a long fast spell. */
-  private autoTune(avgMs: number) {
-    if (avgMs > AUTO_SLOW_MS) {
+  /** 90th percentile frame time over the recent window, in ms. */
+  private frameP90(): number {
+    const n = this.frameRing.length;
+    if (n < 20) return 0;
+    const sorted = this.frameRing.slice().sort((a, b) => a - b);
+    return sorted[Math.min(n - 1, Math.floor(n * 0.9))];
+  }
+
+  /**
+   * Auto graphics: step down after a short slow spell, recover only after a
+   * long fast spell. A bad 90th percentile counts as a slow spell even when
+   * the average looks fine, which is the shape of an effect burst.
+   */
+  private autoTune(avgMs: number, p90Ms = 0) {
+    if (avgMs > AUTO_SLOW_MS || p90Ms > 30) {
       this.autoBad += 0.5;
       this.autoGood = 0;
     } else if (avgMs < AUTO_FAST_MS) {
@@ -5413,7 +5459,7 @@ export class Game {
       const p = list[i];
       p.life -= dt;
       if (p.life <= 0) {
-        list.splice(i, 1);
+        this.particles.removeAt(i);
         continue;
       }
       if (p.kind === 'ring' || p.kind === 'flash') continue;
@@ -5495,7 +5541,11 @@ export class Game {
     const blocking = document.body.classList.contains('ui-blocking');
     this.hoverBody = null;
     if (!blocking && !this.primaryDown && this.mouse.inside) {
-      this.hoverBody = this.bodyAt({ x: this.mouse.wx, y: this.mouse.wy }, this.tool.id === 'erase');
+      this.hoverBody = this.bodyAt(
+        { x: this.mouse.wx, y: this.mouse.wy },
+        this.tool.id === 'erase',
+        this.tool.id === 'grab' ? GRAB_TOLERANCE : 0,
+      );
     }
     // X-ray: scan the subject under the cursor, or the one being dragged.
     if (!this.settings.xray) {
@@ -6112,7 +6162,7 @@ export class Game {
     const p = { x: this.mouse.wx, y: this.mouse.wy };
     const tool = this.tool;
     if (tool.id === 'grab') {
-      const body = this.bodyAt(p, false);
+      const body = this.bodyAt(p, false, GRAB_TOLERANCE);
       if (body) this.startGrab(body, p);
       return;
     }
@@ -6235,7 +6285,7 @@ export class Game {
     this.releaseGrab();
   }
 
-  private bodyAt(point: { x: number; y: number }, allowGlass = false): Matter.Body | null {
+  private bodyAt(point: { x: number; y: number }, allowGlass = false, tolerance = 0): Matter.Body | null {
     const hits = Matter.Query.point(this.world.bodies, point);
     let fallback: Matter.Body | null = null;
     for (let i = hits.length - 1; i >= 0; i--) {
@@ -6253,7 +6303,34 @@ export class Game {
       }
       return body;
     }
-    return fallback;
+    if (fallback) return fallback;
+    if (tolerance > 0) return this.nearestBody(point, allowGlass, tolerance);
+    return null;
+  }
+
+  /**
+   * Nearest grabbable body within a tolerance, measured from the body bounds.
+   * Matter.Query.point only hits a body when the cursor is inside it, which
+   * makes thin limbs and small props hard to grab with a mouse or a thumb.
+   */
+  private nearestBody(point: { x: number; y: number }, allowGlass: boolean, tolerance: number): Matter.Body | null {
+    let best: Matter.Body | null = null;
+    let bestD = tolerance * tolerance;
+    for (const body of this.world.bodies) {
+      const meta = getMeta(body);
+      if (!meta || meta.type === 'static' || body.isStatic) continue;
+      if (meta.type === 'glass' && !allowGlass) continue;
+      if (meta.type === 'shard') continue;
+      const b = body.bounds;
+      const dx = point.x < b.min.x ? b.min.x - point.x : point.x > b.max.x ? point.x - b.max.x : 0;
+      const dy = point.y < b.min.y ? b.min.y - point.y : point.y > b.max.y ? point.y - b.max.y : 0;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= bestD) {
+        bestD = d2;
+        best = body;
+      }
+    }
+    return best;
   }
 
   private startGrab(body: Matter.Body, p: { x: number; y: number }) {
@@ -10786,6 +10863,24 @@ export class Game {
         ctx.beginPath();
         ctx.arc(p.x, p.y, 58, 0, TAU);
         ctx.stroke();
+        ctx.restore();
+      }
+      if (this.grab) {
+        // Spring line: shows what is held and how far the cursor has pulled it.
+        const gb = this.grab.body;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,198,105,0.55)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(gb.position.x, gb.position.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255,214,150,0.95)';
+        ctx.beginPath();
+        ctx.arc(gb.position.x, gb.position.y, 3.4, 0, TAU);
+        ctx.fill();
         ctx.restore();
       }
       if (showCursorFx && (tool.id === 'grab' || tool.id === 'erase') && this.hoverBody) {

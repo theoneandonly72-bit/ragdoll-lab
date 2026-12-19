@@ -310,6 +310,40 @@ async function start() {
   const settingsBtn = $button('settingsBtn');
   const rail = $('toolRail');
   const railList = $('railList');
+  const railFilter = document.getElementById('railFilter') as HTMLInputElement | null;
+
+  /**
+   * Narrows the loadout by name or id. Category headings hide with their last
+   * visible row, so a filtered rail reads as one short list rather than gaps.
+   */
+  function applyRailFilter() {
+    if (!railList) return;
+    const q = (railFilter?.value ?? '').trim().toLowerCase();
+    const buttons = Array.from(railList.querySelectorAll<HTMLButtonElement>('.tool-btn'));
+    const visibleCats = new Set<string>();
+    for (const btn of buttons) {
+      const name = (btn.dataset.tool ?? '').toLowerCase();
+      const label = (btn.querySelector('.tool-name')?.textContent ?? '').toLowerCase();
+      const match = !q || label.includes(q) || name.includes(q);
+      btn.classList.toggle('is-filtered', !match);
+      if (match) visibleCats.add(btn.dataset.cat ?? '');
+    }
+    for (const head of Array.from(railList.querySelectorAll<HTMLElement>('.rail-label'))) {
+      head.classList.toggle('is-filtered', !visibleCats.has(head.dataset.cat ?? ''));
+    }
+  }
+
+  railFilter?.addEventListener('input', applyRailFilter);
+  railFilter?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    if (railFilter.value) {
+      railFilter.value = '';
+      applyRailFilter();
+    } else {
+      railFilter.blur();
+    }
+  });
   const hintBar = $('hintBar');
   const spawnBar = $('spawnBar');
   const zoomOut = $button('zoomOut');

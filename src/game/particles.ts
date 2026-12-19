@@ -38,42 +38,64 @@ export class ParticleSystem {
   list: Particle[] = [];
   /** Maximum live particles. Lowered for the Low graphics setting. */
   cap = 1150;
+  /**
+   * Dead particles wait here to be filled in again. Effect bursts create and
+   * drop hundreds of particles in a few frames, and handing the same objects
+   * back keeps that churn off the garbage collector.
+   */
+  private free: Particle[] = [];
 
   add(p: Partial<Particle> & { kind: ParticleKind; x: number; y: number }): Particle {
     const maxLife = p.maxLife ?? p.life ?? 0.6;
-    const particle: Particle = {
-      kind: p.kind,
-      x: p.x,
-      y: p.y,
-      vx: p.vx ?? 0,
-      vy: p.vy ?? 0,
-      life: p.life ?? maxLife,
-      maxLife,
-      size: p.size ?? 4,
-      gravity: p.gravity ?? 0,
-      drag: p.drag ?? 0,
-      rot: p.rot ?? Math.random() * Math.PI * 2,
-      vr: p.vr ?? 0,
-      color: p.color ?? '#ffffff',
-      bounce: p.bounce ?? false,
-    };
+    const particle = this.free.pop() ?? ({} as Particle);
+    particle.kind = p.kind;
+    particle.x = p.x;
+    particle.y = p.y;
+    particle.vx = p.vx ?? 0;
+    particle.vy = p.vy ?? 0;
+    particle.life = p.life ?? maxLife;
+    particle.maxLife = maxLife;
+    particle.size = p.size ?? 4;
+    particle.gravity = p.gravity ?? 0;
+    particle.drag = p.drag ?? 0;
+    particle.rot = p.rot ?? Math.random() * Math.PI * 2;
+    particle.vr = p.vr ?? 0;
+    particle.color = p.color ?? '#ffffff';
+    particle.bounce = p.bounce ?? false;
     this.list.push(particle);
-    if (this.list.length > this.cap) this.list.splice(0, this.list.length - this.cap);
+    if (this.list.length > this.cap) {
+      // Oldest first, and the dropped objects go straight back to the pool.
+      const over = this.list.length - this.cap;
+      for (let i = 0; i < over; i++) this.free.push(this.list[i]);
+      this.list.splice(0, over);
+    }
     return particle;
+  }
+
+  /** Drops the particle at an index in constant time, then recycles it. */
+  removeAt(index: number) {
+    const list = this.list;
+    const last = list.length - 1;
+    const dead = list[index];
+    if (index !== last) list[index] = list[last];
+    list.pop();
+    this.free.push(dead);
   }
 
   remove(particle: Particle) {
     const i = this.list.indexOf(particle);
-    if (i >= 0) this.list.splice(i, 1);
+    if (i >= 0) this.removeAt(i);
   }
 
   removeBlood() {
-    this.list = this.list.filter(
-      (p) => p.kind !== 'blood' && p.kind !== 'chunk' && p.kind !== 'mist' && p.kind !== 'oil' && p.kind !== 'acid',
-    );
+    const gone = { blood: 1, chunk: 1, mist: 1, oil: 1, acid: 1 } as Record<string, 1 | undefined>;
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      if (gone[this.list[i].kind]) this.removeAt(i);
+    }
   }
 
   clear() {
+    for (const p of this.list) this.free.push(p);
     this.list.length = 0;
   }
 }
@@ -102,14 +124,23 @@ function getFlashSprite(): HTMLCanvasElement {
   return c;
 }
 
-/** Draws all particles in world space. Split into normal and additive passes. */
-export function drawParticles(ctx: CanvasRenderingContext2D, list: Particle[]) {
+/**
+ * Draws all particles in world space. Split into normal and additive passes.
+ * Past a few hundred live particles the per-drop gloss and stretched shape are
+ * skipped: at that density the detail is not visible, but the path cost is.
+ */
+export function drawParticles(ctx: CanvasRenderingContext2D, list: Particle[], lod = list.length > 520) {
   // Pass 1: normal blending.
   for (const p of list) {
     const k = 1 - p.life / p.maxLife;
     const alpha = Math.max(0, Math.min(1, 1 - k));
     switch (p.kind) {
       case 'blood': {
+        if (lod) {
+          ctx.fillStyle = p.color;
+          circle(ctx, p.x, p.y, p.size * 1.1);
+          break;
+        }
         const speed = Math.hypot(p.vx, p.vy);
         const ang = Math.atan2(p.vy, p.vx);
         ctx.save();
@@ -127,6 +158,11 @@ export function drawParticles(ctx: CanvasRenderingContext2D, list: Particle[]) {
         break;
       }
       case 'oil': {
+        if (lod) {
+          ctx.fillStyle = p.color;
+          circle(ctx, p.x, p.y, p.size * 1.05);
+          break;
+        }
         const speed = Math.hypot(p.vx, p.vy);
         const ang = Math.atan2(p.vy, p.vx);
         ctx.save();
@@ -144,6 +180,11 @@ export function drawParticles(ctx: CanvasRenderingContext2D, list: Particle[]) {
         break;
       }
       case 'acid': {
+        if (lod) {
+          ctx.fillStyle = p.color;
+          circle(ctx, p.x, p.y, p.size * 1.15);
+          break;
+        }
         const speed = Math.hypot(p.vx, p.vy);
         const ang = Math.atan2(p.vy, p.vx);
         ctx.save();
@@ -163,6 +204,11 @@ export function drawParticles(ctx: CanvasRenderingContext2D, list: Particle[]) {
         break;
       }
       case 'chunk': {
+        if (lod) {
+          ctx.fillStyle = p.color;
+          circle(ctx, p.x, p.y, p.size * 0.9);
+          break;
+        }
         ctx.save();
         ctx.translate(p.x, p.y);
         ctx.rotate(p.rot);
