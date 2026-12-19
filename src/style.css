@@ -5201,3 +5201,82 @@ body.is-slowmo.is-paused .toast-wrap {
   }
 }
 
+
+/* ---------------------------------------------------------------------------
+   Loadout filter
+   The rail carries 39 tools behind a 5px scrollbar. A name filter keeps a
+   known tool one keystroke away without memorising a punctuation hotkey.
+   Hidden on the narrow dock, where the rail is icon-only and short.
+--------------------------------------------------------------------------- */
+.rail-filter {
+  flex: none;
+  padding: 0 3px 2px;
+}
+
+.rail-filter-input {
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(8, 12, 18, 0.55);
+  color: #e8eef8;
+  font-size: 11px;
+  font-family: inherit;
+  letter-spacing: 0.2px;
+}
+
+.rail-filter-input::placeholder {
+  color: rgba(232, 238, 248, 0.42);
+}
+
+.rail-filter-input:focus-visible {
+  outline: 2px solid rgba(245, 169, 59, 0.6);
+  outline-offset: 1px;
+}
+
+.tool-btn.is-filtered,
+.rail-label.is-filtered {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .rail-filter {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Layout fixes folded in from the review
+--------------------------------------------------------------------------- */
+
+/* 1. The mobile action row overran the viewport and dropped its right-most
+   icons (right edge measured at 428px in a 412px window). Let it shrink and,
+   if still tight, scroll inside itself instead of escaping the frame. */
+@media (max-width: 760px) {
+  .topbar { gap: 6px; }
+  .top-actions {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .top-actions::-webkit-scrollbar { display: none; }
+  .top-actions .icon-btn { flex: none; }
+}
+
+@media (max-width: 480px) { .top-actions .icon-btn { width: 24px; } }
+@media (max-width: 400px) { .top-actions .icon-btn { width: 22px; } }
+
+/* 2. Toasts landed on the live-event strip at every width and in every state
+   (strip occupied 84-136px on desktop, 66-112px narrow; toasts started at
+   68-86px). Park them clear of the strip, except during a trial, where the
+   app already positions them below the trial HUD. */
+body:not(.trial-active):has(.event-strip:not([hidden])) .toast-wrap { top: 144px; }
+
+@media (max-width: 760px) {
+  body:not(.trial-active):has(.event-strip:not([hidden])) .toast-wrap { top: 120px; }
+}
