@@ -1,0 +1,39 @@
+# GitLab CI for Ragdoll Lab.
+# Needs CI/CD variables CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (masked).
+
+stages:
+  - check
+  - deploy
+
+default:
+  image: node:22
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - .npm/
+  variables:
+    npm_config_cache: '$CI_PROJECT_DIR/.npm'
+
+check:
+  stage: check
+  script:
+    - npm ci
+    - npm run typecheck
+    - npm run build
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 1 week
+
+deploy:
+  stage: deploy
+  needs:
+    - check
+  when: manual
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - node scripts/check-release.mjs
+    - npx --yes wrangler@4 deploy

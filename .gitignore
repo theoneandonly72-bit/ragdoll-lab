@@ -1,0 +1,14 @@
+# Local secrets. Never commit the .env file.
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+dist/
+dist-live/
+.wrangler/
+
+# Screenshots and local bundles
+shots/
+*.bundle

@@ -1,0 +1,15 @@
+// Cloudflare Worker config for CI deploys (GitHub Actions / GitLab CI).
+// Worker: site-4dbc81c20eeb44d790962f1bedcfc967 (Ragdoll Lab production).
+// Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as secrets.
+// Build first: npm run build. Entry worker.js serves dist/.
+{
+  "name": "site-4dbc81c20eeb44d790962f1bedcfc967",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-16",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "single-page-application"
+  }
+}
