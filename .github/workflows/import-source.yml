@@ -13,7 +13,7 @@ jobs:
       - name: Fetch and verify archive
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o /tmp/src.tar.gz "https://tmpfiles.org/dl/wgAFB4mAGThL/src.tar.gz"
+          curl -fsSL --retry 3 -o /tmp/src.tar.gz "https://filebin.net/ragdoll-src-896f3a/src.tar.gz"
           echo "6b49ae56e7f3524d795c3b917b2e9593f25d87e10ec0e76206dc69e3e94e7f58  /tmp/src.tar.gz" | sha256sum -c -
           tar -xzf /tmp/src.tar.gz -C .
       - name: Commit source
