@@ -21,6 +21,7 @@ jobs:
           set -euo pipefail
           git config user.name "Ragdoll Lab"
           git config user.email "ragdoll-lab@users.noreply.github.com"
+          rm -f .github/workflows/ci.yml .github/workflows/deploy.yml
           git add -A
           git commit -m "Add full Ragdoll Lab source"
           git push
